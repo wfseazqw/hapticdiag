@@ -50,6 +50,15 @@ jobs:
           mkdir -p ../out
           cp packages/*.deb ../out/hapticdiag-rootless.deb
 
+      - name: Build rootless daemon package
+        working-directory: daemon
+        run: |
+          set -euo pipefail
+          make clean || true
+          make package FINALPACKAGE=1
+          mkdir -p ../out
+          cp packages/*.deb ../out/hapticdiagscan-rootless.deb
+
       - name: Show package info
         run: |
           ls -lh out
