@@ -1,8 +1,8 @@
 Package: com.fange.hapticdiagscan
 Name: HapticDiagScan
-Version: 1.0.3
+Version: 1.0.4
 Architecture: iphoneos-arm64
-Description: reads real haptic pref values, MobileGestalt haptics entries and system haptic components
+Description: locate MobileGestalt cache, dump gsc capability packages payload, check CoreHaptics
 Maintainer: fange
 Author: fange
 Section: Tweaks
