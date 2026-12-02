@@ -1,0 +1,9 @@
+Package: com.fange.hapticdiagxr
+Name: HapticDiagXR
+Version: 1.0.12r
+Architecture: iphoneos-arm64
+Description: readonly haptic scan for rootless (Dopamine) devices
+Maintainer: fange
+Author: fange
+Section: Tweaks
+Depends: (mobilesubstrate | ellekit), firmware (>= 15.0)
