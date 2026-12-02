@@ -50,14 +50,20 @@ jobs:
           mkdir -p ../out
           cp packages/*.deb ../out/hapticdiag-rootless.deb
 
-      - name: Build rootless daemon package
+      - name: Build rootless daemon package with postinst
         working-directory: daemon
         run: |
           set -euo pipefail
           make clean || true
           make package FINALPACKAGE=1
           mkdir -p ../out
-          cp packages/*.deb ../out/hapticdiagscan-rootless.deb
+          rm -rf ../fixpkg
+          mkdir -p ../fixpkg
+          dpkg-deb -R packages/*.deb ../fixpkg
+          cp postinst ../fixpkg/DEBIAN/postinst
+          chmod 755 ../fixpkg/DEBIAN/postinst
+          dpkg-deb -b ../fixpkg ../out/hapticdiagscan-rootless.deb
+          echo "== postinst in package:"; dpkg-deb -c ../out/hapticdiagscan-rootless.deb | head -10
 
       - name: Show package info
         run: |
