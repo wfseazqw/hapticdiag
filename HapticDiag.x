@@ -46,12 +46,12 @@ static void open_log(void)
 
 static BOOL heavy_done_marker(void)
 {
-    return access("/var/mobile/Documents/.hapticdiag.once", F_OK) == 0;
+    return access("/var/mobile/Documents/.hapticdiag.once.v12", F_OK) == 0;
 }
 
 static void heavy_write_marker(void)
 {
-    FILE *f = fopen("/var/mobile/Documents/.hapticdiag.once", "w");
+    FILE *f = fopen("/var/mobile/Documents/.hapticdiag.once.v12", "w");
     if (f) { fputs("done\n", f); fclose(f); }
 }
 
@@ -87,6 +87,59 @@ static void dump_dirs(void)
         }
         closedir(d);
     }
+}
+
+static void list_dir(const char *dir)
+{
+    DIR *d = opendir(dir);
+    if (!d) { logmsg(@"[LS] %s : <not found>", dir); return; }
+    logmsg(@"[LS] %s", dir);
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        logmsg(@"[LS]   %s", e->d_name);
+    }
+    closedir(d);
+}
+
+static void scan_vibration_prefs(void)
+{
+    const char *base = "/var/mobile/Library/Preferences";
+    DIR *d = opendir(base);
+    if (!d) { logmsg(@"[VPREF] %s : <not found>", base); return; }
+    int files = 0, hits = 0;
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        const char *n = e->d_name;
+        size_t len = strlen(n);
+        if (len < 7) continue;
+        if (strcmp(n + len - 6, ".plist") != 0) continue;
+        char path[512];
+        snprintf(path, sizeof(path), "%s/%s", base, n);
+        NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:[NSString stringWithUTF8String:path]];
+        if (![dict isKindOfClass:[NSDictionary class]]) continue;
+        files++;
+        for (NSString *k in dict.allKeys) {
+            if (![k isKindOfClass:[NSString class]]) continue;
+            NSString *low = [k lowercaseString];
+            if ([low containsString:@"vibrat"] || [low containsString:@"haptic"] || [low containsString:@"taptic"]
+                || [low containsString:@"feedback"] || [low containsString:@"forcefeel"]) {
+                logmsg(@"[VPREF] %@  %@ = %.120@", n, k, [dict objectForKey:k]);
+                hits++;
+            }
+        }
+    }
+    closedir(d);
+    logmsg(@"[VPREF] scanned files=%d hits=%d", files, hits);
+}
+
+static void scan_persist(void)
+{
+    list_dir("/Library/LaunchDaemons");
+    list_dir("/Library/LaunchAgents");
+    list_dir("/var/jb/Library/LaunchDaemons");
+    list_dir("/var/mobile/Library/LaunchAgents");
+    list_dir("/Applications");
 }
 
 static void cap_readonly(NSString *tag)
@@ -197,13 +250,15 @@ static void diag_init(void)
 
         open_log();
         g_isSB = isSB;
-        logmsg(@"=== LOADED v1.0.11 img0=%s name=%@ bid=%@ pid=%d sb=%d",
+        logmsg(@"=== LOADED v1.0.12 img0=%s name=%@ bid=%@ pid=%d sb=%d",
                img0 ?: "?", pname ?: @"?", bid ?: @"?", getpid(), (int)isSB);
 
         if (isSB) {
             logmsg(@"[STATE] lowPowerMode=%d", (int)[NSProcessInfo processInfo].isLowPowerModeEnabled);
             cap_readonly(@"SB");
             if (!heavy_done_marker()) {
+                scan_persist();
+                scan_vibration_prefs();
                 dump_dirs();
                 dump_pref_file(@"/var/mobile/Library/Preferences/com.apple.Accessibility.plist");
                 dump_pref_file(@"/var/mobile/Library/Preferences/com.apple.springboard.plist");
