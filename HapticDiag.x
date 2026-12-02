@@ -14,10 +14,12 @@ static int g_fd = -1;
 static long g_lines = 0;
 static BOOL g_isSB = NO;
 
+#define LOG_CAP 4200
+
 static void logmsg(NSString *fmt, ...)
 {
     if (g_fd < 0) return;
-    if (g_lines > 4000) return;
+    if (g_lines > LOG_CAP) return;
     va_list ap;
     va_start(ap, fmt);
     NSString *line = [[NSString alloc] initWithFormat:fmt arguments:ap];
@@ -29,7 +31,6 @@ static void logmsg(NSString *fmt, ...)
     b[n++] = '\n';
     write(g_fd, b, (unsigned long)n);
     g_lines++;
-    syslog(LOG_NOTICE, "[HapticDiag] %s", b);
 }
 
 static void open_log(void)
@@ -41,6 +42,17 @@ static void open_log(void)
         g_fd = open(p.UTF8String, O_WRONLY | O_CREAT | O_APPEND, 0644);
         if (g_fd >= 0) return;
     }
+}
+
+static BOOL heavy_done_marker(void)
+{
+    return access("/var/mobile/Documents/.hapticdiag.once", F_OK) == 0;
+}
+
+static void heavy_write_marker(void)
+{
+    FILE *f = fopen("/var/mobile/Documents/.hapticdiag.once", "w");
+    if (f) { fputs("done\n", f); fclose(f); }
 }
 
 static void dump_pref_file(NSString *path)
@@ -58,7 +70,9 @@ static void dump_pref_file(NSString *path)
 
 static void dump_dirs(void)
 {
-    NSArray *dirs = @[ @"/Library/MobileSubstrate/DynamicLibraries", @"/usr/lib/TweakInject" ];
+    NSArray *dirs = @[ @"/usr/lib/TweakInject",
+                       @"/Library/MobileSubstrate/DynamicLibraries",
+                       @"/usr/lib" ];
     for (NSString *dir in dirs) {
         DIR *d = opendir(dir.UTF8String);
         if (!d) {
@@ -75,13 +89,23 @@ static void dump_dirs(void)
     }
 }
 
-static void dump_images(void)
+static void cap_readonly(NSString *tag)
 {
-    uint32_t n = _dyld_image_count();
-    logmsg(@"[IMG] total=%u", n);
-    for (uint32_t i = 0; i < n; i++) {
-        const char *p = _dyld_get_image_name(i);
-        logmsg(@"[IMG] %u %s", i, p ? p : "?");
+    @try {
+        if (@available(iOS 13.0, *)) {
+            id caps = [CHHapticEngine performSelector:NSSelectorFromString(@"capabilitiesForHardware")];
+            if (caps) {
+                logmsg(@"[CAP] %@ supportsHaptics=%@ supportsAudio=%@ playsHapticsOnly=%@ supportsAdvancedDynamics=%@",
+                       tag, [caps valueForKey:@"supportsHaptics"], [caps valueForKey:@"supportsAudio"],
+                       [caps valueForKey:@"playsHapticsOnly"], [caps valueForKey:@"supportsAdvancedDynamics"]);
+            } else {
+                logmsg(@"[CAP] %@ capabilitiesForHardware nil", tag);
+            }
+        } else {
+            logmsg(@"[CAP] %@ CoreHaptics 不可用", tag);
+        }
+    } @catch (NSException *ex) {
+        logmsg(@"[CAP] %@ exception %@", tag, ex);
     }
 }
 
@@ -124,7 +148,7 @@ static BOOL m_chstart(id self, SEL cmd, NSError **err)
     BOOL ok = NO;
     if (o_chstart) ok = ((BOOL (*)(id, SEL, NSError **))o_chstart)(self, cmd, err);
     logmsg(@"[CHH] CHHapticEngine start ok=%d", (int)ok);
-    if (err && *err) logmsg(@"[CHH]   error: %.200@", *err);
+    if (err && *err) logmsg(@"[CHH]   error: %.300@", *err);
     return ok;
 }
 
@@ -162,17 +186,22 @@ static void diag_init(void)
 
         open_log();
         g_isSB = isSB;
-        logmsg(@"=== LOADED img0=%s name=%@ bid=%@ pid=%d sb=%d",
+        logmsg(@"=== LOADED v1.0.9 img0=%s name=%@ bid=%@ pid=%d sb=%d",
                img0 ?: "?", pname ?: @"?", bid ?: @"?", getpid(), (int)isSB);
 
         if (isSB) {
             logmsg(@"[STATE] lowPowerMode=%d", (int)[NSProcessInfo processInfo].isLowPowerModeEnabled);
-            dump_images();
-            dump_dirs();
-            dump_pref_file(@"/var/mobile/Library/Preferences/com.apple.Accessibility.plist");
-            dump_pref_file(@"/var/mobile/Library/Preferences/com.apple.springboard.plist");
-            dump_pref_file(@"/var/mobile/Library/Preferences/com.apple.preference.sound.plist");
-            dump_pref_file(@"/var/mobile/Library/Preferences/com.apple.UIKit.plist");
+            cap_readonly(@"SB");
+            if (!heavy_done_marker()) {
+                dump_dirs();
+                dump_pref_file(@"/var/mobile/Library/Preferences/com.apple.Accessibility.plist");
+                dump_pref_file(@"/var/mobile/Library/Preferences/com.apple.springboard.plist");
+                dump_pref_file(@"/var/mobile/Library/Preferences/com.apple.UIKit.plist");
+                heavy_write_marker();
+                logmsg(@"[DUMP] heavy dump done, next loads will skip it");
+            } else {
+                logmsg(@"[DUMP] heavy dump already done, skipped");
+            }
         }
 
         install_cfunc("AudioServicesPlaySystemSound", (void *)my_apss, (void **)&orig_apss);
@@ -186,46 +215,38 @@ static void diag_init(void)
     }
 
     if (!g_isSB) {
-    @autoreleasepool {
-    @try {
-        if (@available(iOS 13.0, *)) {
-            id caps = [CHHapticEngine performSelector:NSSelectorFromString(@"capabilitiesForHardware")];
-            if (caps) {
-                logmsg(@"[CAP] supportsHaptics=%@ supportsAudio=%@ playsHapticsOnly=%@ supportsAdvancedDynamics=%@",
-                       [caps valueForKey:@"supportsHaptics"], [caps valueForKey:@"supportsAudio"],
-                       [caps valueForKey:@"playsHapticsOnly"], [caps valueForKey:@"supportsAdvancedDynamics"]);
-            } else {
-                logmsg(@"[CAP] capabilitiesForHardware nil");
-            }
+        @autoreleasepool {
+            @try {
+                cap_readonly(@"APP");
 
-            NSError *e1 = nil;
-            CHHapticEngine *eng = [[CHHapticEngine alloc] initAndReturnError:&e1];
-            logmsg(@"[CAP] engineCreate ok=%d err=%.300@", (int)(eng != nil), e1);
+                if (@available(iOS 13.0, *)) {
+                    NSError *e1 = nil;
+                    CHHapticEngine *eng = [[CHHapticEngine alloc] initAndReturnError:&e1];
+                    logmsg(@"[CAP] engineCreate ok=%d err=%.300@", (int)(eng != nil), e1);
 
-            if (eng) {
-                NSError *e2 = nil;
-                BOOL ok = [eng startAndReturnError:&e2];
-                logmsg(@"[CAP] engineStart ok=%d err=%.300@", (int)ok, e2);
-                [eng stopWithCompletionHandler:nil];
+                    if (eng) {
+                        NSError *e2 = nil;
+                        BOOL ok = [eng startAndReturnError:&e2];
+                        logmsg(@"[CAP] engineStart ok=%d err=%.300@", (int)ok, e2);
+                        [eng stopWithCompletionHandler:nil];
+                    }
+
+                    logmsg(@"[TEST] send system vibrate 4095");
+                    AudioServicesPlaySystemSound(4095);
+
+                    UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+                    [gen prepare];
+                    [gen impactOccurred];
+                    logmsg(@"[TEST] impactOccurred sent");
+                    logmsg(@"[TEST] 如果上面三项都没有震动，断点在马达/mediaserverd，不在插件层");
+                } else {
+                    logmsg(@"[CAP] CoreHaptics 不可用");
+                }
+            } @catch (NSException *ex) {
+                logmsg(@"[CAP] exception %@", ex);
             }
-        } else {
-            logmsg(@"[CAP] CoreHaptics 不可用");
         }
-
-        logmsg(@"[TEST] send system vibrate 4095");
-        AudioServicesPlaySystemSound(4095);
-
-        UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
-        [gen prepare];
-        [gen impactOccurred];
-        logmsg(@"[TEST] impactOccurred sent");
-    } @catch (NSException *ex) {
-        logmsg(@"[CAP] exception %@", ex);
-    }
-    }
     } else {
-        logmsg(@"[CAP] skipped in SpringBoard");
+        logmsg(@"[CAP] springboard: 只做只读查询，不创建引擎、不发 4095");
     }
 }
-
-
