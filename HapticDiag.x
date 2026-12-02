@@ -186,7 +186,7 @@ static void diag_init(void)
 
         open_log();
         g_isSB = isSB;
-        logmsg(@"=== LOADED v1.0.9 img0=%s name=%@ bid=%@ pid=%d sb=%d",
+        logmsg(@"=== LOADED v1.0.10 img0=%s name=%@ bid=%@ pid=%d sb=%d",
                img0 ?: "?", pname ?: @"?", bid ?: @"?", getpid(), (int)isSB);
 
         if (isSB) {
@@ -214,39 +214,5 @@ static void diag_init(void)
         logmsg(@"=== ready pid=%d", getpid());
     }
 
-    if (!g_isSB) {
-        @autoreleasepool {
-            @try {
-                cap_readonly(@"APP");
-
-                if (@available(iOS 13.0, *)) {
-                    NSError *e1 = nil;
-                    CHHapticEngine *eng = [[CHHapticEngine alloc] initAndReturnError:&e1];
-                    logmsg(@"[CAP] engineCreate ok=%d err=%.300@", (int)(eng != nil), e1);
-
-                    if (eng) {
-                        NSError *e2 = nil;
-                        BOOL ok = [eng startAndReturnError:&e2];
-                        logmsg(@"[CAP] engineStart ok=%d err=%.300@", (int)ok, e2);
-                        [eng stopWithCompletionHandler:nil];
-                    }
-
-                    logmsg(@"[TEST] send system vibrate 4095");
-                    AudioServicesPlaySystemSound(4095);
-
-                    UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
-                    [gen prepare];
-                    [gen impactOccurred];
-                    logmsg(@"[TEST] impactOccurred sent");
-                    logmsg(@"[TEST] 如果上面三项都没有震动，断点在马达/mediaserverd，不在插件层");
-                } else {
-                    logmsg(@"[CAP] CoreHaptics 不可用");
-                }
-            } @catch (NSException *ex) {
-                logmsg(@"[CAP] exception %@", ex);
-            }
-        }
-    } else {
-        logmsg(@"[CAP] springboard: 只做只读查询，不创建引擎、不发 4095");
-    }
+    logmsg(@"[CAP] v1.0.10 只做只读查询：不创建引擎、不启动引擎、不发 4095、不注入任何 App");
 }
