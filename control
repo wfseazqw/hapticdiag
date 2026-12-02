@@ -1,0 +1,9 @@
+Package: com.fange.hapticdiag
+Name: HapticDiag
+Version: 1.0.6
+Architecture: iphoneos-arm64e
+Description: 只读诊断：记录震动相关设置值、已加载插件、并跟踪震动调用是否到达底层
+Maintainer: fange
+Author: fange
+Section: Tweaks
+Depends: mobilesubstrate, firmware (>= 15.0)
