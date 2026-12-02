@@ -1,27 +1,28 @@
 name: build
 on:
   push:
-  workflow_dispatch:
+    branches: [main]
+  workflow_dispatch: {}
 jobs:
   build:
     runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
-      - name: 安装依赖
+      - name: deps
         run: brew install make ldid xz dpkg
-      - name: 配置 theos
+      - name: theos
         run: |
           git clone --recursive https://github.com/roothide/theos.git "$HOME/theos"
           mkdir -p "$HOME/theos/sdks"
           curl -L -o /tmp/sdk.tar.xz https://github.com/theos/sdks/releases/latest/download/iPhoneOS16.5.sdk.tar.xz
           tar -xf /tmp/sdk.tar.xz -C "$HOME/theos/sdks"
-      - name: 编译
+      - name: build
         run: |
           export THEOS="$HOME/theos"
           export PATH="$(brew --prefix make)/libexec/gnubin:$PATH"
           make clean || true
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
-      - name: 产物
+      - name: list
         run: ls -l packages
       - uses: actions/upload-artifact@v4
         with:
