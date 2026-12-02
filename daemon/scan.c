@@ -1,4 +1,4 @@
-/* HapticDiagScan v1.0.3 - pure C, no Foundation. */
+/* HapticDiagScan v1.0.4 - pure C, no Foundation. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,7 +11,7 @@
 
 static FILE *g = NULL;
 static long g_lines = 0;
-static const long MAX_LINES = 12000;
+static const long MAX_LINES = 16000;
 
 static void P(const char *fmt, ...)
 {
@@ -26,8 +26,13 @@ static void P(const char *fmt, ...)
     g_lines++;
 }
 
-static const char *KW[] = { "vibrat", "vibr", "hapt", "taptic", "feedback", "forcefeel", "motor", "actuat" };
+/* 内容关键字（用于扫文件内容） */
+static const char *KW[] = { "vibrat", "vibr", "hapt", "taptic", "motor", "actuat", "DeviceSupports", "Capability" };
 static const int NKW = (int)(sizeof(KW) / sizeof(KW[0]));
+
+/* 文件名关键字（用于列目录过滤） */
+static const char *NKW2[] = { "hapt", "vibr", "motor", "taptic", "media", "gestalt", "mobilegestalt" };
+static const int NKW2N = (int)(sizeof(NKW2) / sizeof(NKW2[0]));
 
 static int find_ci(const char *buf, size_t len, const char *needle, size_t from, size_t *pos)
 {
@@ -71,7 +76,7 @@ static char *read_file(const char *path, size_t *out_len, long cap)
 
 static void put_window(const char *tag, const char *name, const char *buf, size_t len, size_t pos, size_t back, size_t fwd)
 {
-    char win[320];
+    char win[400];
     size_t start = pos > back ? pos - back : 0;
     size_t n = 0;
     for (size_t i = start; i < len && n < sizeof(win) - 1 && (i - pos) < fwd + back; i++) {
@@ -87,7 +92,7 @@ static void scan_blob(const char *tag, const char *path, long cap, int max_per_k
 {
     size_t len = 0;
     char *buf = read_file(path, &len, cap);
-    if (!buf) { P("[%s] %s <missing or empty>", tag, path); return; }
+    if (!buf) { P("[%s] %s <missing/empty>", tag, path); return; }
     P("[%s] %s size=%ld", tag, path, (long)len);
     for (int k = 0; k < NKW; k++) {
         size_t pos = 0;
@@ -109,13 +114,12 @@ static void hexdump(const char *path, int max_bytes)
     if (!buf) { P("[HEX] %s <missing>", path); return; }
     P("[HEX] %s size=%ld", path, (long)len);
     for (int i = 0; i < (int)len && i < max_bytes; i++) {
-        char line[128];
+        char line[160];
         int n = 0;
         n += snprintf(line + n, sizeof(line) - n, "[HEX]  %04x ", i);
-        for (int j = 0; j < 16 && i + j < (int)len; j++) {
+        for (int j = 0; j < 16 && i + j < (int)len; j++)
             n += snprintf(line + n, sizeof(line) - n, "%02x ", (unsigned char)buf[i + j]);
-        }
-        while (n < 56) line[n++] = ' ';
+        while (n < 60) line[n++] = ' ';
         for (int j = 0; j < 16 && i + j < (int)len; j++) {
             char c = buf[i + j];
             if (c < 32 || c > 126) c = '.';
@@ -128,49 +132,11 @@ static void hexdump(const char *path, int max_bytes)
     free(buf);
 }
 
-static void scan_dir(const char *dir)
+static int name_kw(const char *n)
 {
-    DIR *d = opendir(dir);
-    if (!d) { P("[PREF] %s <missing>", dir); return; }
-    P("[PREF] open %s", dir);
-    struct dirent *e;
-    int files = 0, hits = 0;
-    while ((e = readdir(d)) != NULL) {
-        if (g_lines > MAX_LINES) break;
-        const char *n = e->d_name;
-        size_t l = strlen(n);
-        if (l < 7 || strcmp(n + l - 6, ".plist") != 0) continue;
-        char path[1024];
-        snprintf(path, sizeof(path), "%s/%s", dir, n);
-        struct stat st;
-        if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) continue;
-        if (st.st_size > 16 * 1024 * 1024) { P("[F] %s skip-big", n); continue; }
-        P("[F] %s size=%lld", n, (long long)st.st_size);
-        size_t got = 0;
-        char *buf = read_file(path, &got, 0);
-        if (!buf) continue;
-        files++;
-        for (int k = 0; k < NKW; k++) {
-            size_t pos = 0;
-            int shown = 0;
-            while (shown < 8 && find_ci(buf, got, KW[k], pos, &pos)) {
-                put_window("VAL", n, buf, got, pos, 90, 150);
-                hits++;
-                shown++;
-                pos += 1;
-                if (g_lines > MAX_LINES) break;
-            }
-        }
-        free(buf);
-    }
-    closedir(d);
-    P("[PREF] done %s files=%d hits=%d", dir, files, hits);
-}
-
-static int name_has_kw(const char *n)
-{
-    for (int k = 0; k < NKW; k++) {
-        if (find_ci(n, strlen(n), KW[k], 0, &(size_t){0})) return 1;
+    for (int k = 0; k < NKW2N; k++) {
+        size_t dummy = 0;
+        if (find_ci(n, strlen(n), NKW2[k], 0, &dummy)) return 1;
     }
     return 0;
 }
@@ -185,41 +151,63 @@ static void list_dir(const char *dir, int filter)
     while ((e = readdir(d)) != NULL) {
         if (e->d_name[0] == '.') continue;
         total++;
-        if (filter && !name_has_kw(e->d_name)) continue;
+        if (filter && !name_kw(e->d_name)) continue;
         P("[DIR]   %s", e->d_name);
         shown++;
     }
     closedir(d);
-    if (filter) P("[DIR]   (total entries=%d, shown=%d)", total, shown);
+    if (filter) P("[DIR]   (total=%d shown=%d)", total, shown);
 }
 
 static void check_path(const char *path)
 {
     struct stat st;
-    if (stat(path, &st) == 0) P("[EXIST] %s (%lld bytes)", path, (long long)st.st_size);
-    else P("[EXIST] %s <not present>", path);
+    if (stat(path, &st) == 0)
+        P("[EXIST] %s (%lld bytes)", path, (long long)st.st_size);
+    else
+        P("[EXIST] %s <not present>", path);
 }
 
-static void dump_packages(void)
+/* 逐个读 gsc.* 包的 dpkg .list，列出其安装的文件，并对小文件做内容扫描 */
+static void dump_gsc(void)
 {
-    const char *cands[2] = { "/var/jb/var/lib/dpkg/status", "/var/lib/dpkg/status" };
-    for (int i = 0; i < 2; i++) {
-        FILE *f = fopen(cands[i], "r");
-        if (!f) continue;
-        P("[PKG] source=%s", cands[i]);
-        char line[512];
-        int n = 0;
-        while (fgets(line, sizeof(line), f) && n < 1200) {
-            if (strncmp(line, "Package: ", 9) == 0) {
-                size_t l = strlen(line);
-                while (l && (line[l - 1] == '\n' || line[l - 1] == '\r')) line[--l] = 0;
-                if (name_has_kw(line + 9)) { P("[PKG] * %s", line + 9); n++; }
+    const char *info = "/var/jb/var/lib/dpkg/info";
+    DIR *d = opendir(info);
+    if (!d) { P("[GSC] info dir missing"); return; }
+    struct dirent *e;
+    char lists[64][64];
+    int nl = 0;
+    while ((e = readdir(d)) != NULL && nl < 64) {
+        const char *n = e->d_name;
+        size_t l = strlen(n);
+        if (l < 5) continue;
+        if (strcmp(n + l - 5, ".list") != 0) continue;
+        size_t dummy = 0;
+        if (!find_ci(n, l, "gsc.", 0, &dummy)) continue;
+        snprintf(lists[nl], sizeof(lists[nl]), "%s", n);
+        nl++;
+    }
+    closedir(d);
+    P("[GSC] total list files=%d", nl);
+    for (int i = 0; i < nl; i++) {
+        char path[512];
+        snprintf(path, sizeof(path), "%s/%s", info, lists[i]);
+        P("[GSC] === %s", lists[i]);
+        FILE *f = fopen(path, "r");
+        if (!f) { P("[GSC]   <open fail>"); continue; }
+        char line[1024];
+        while (fgets(line, sizeof(line), f)) {
+            size_t l = strlen(line);
+            while (l && (line[l - 1] == '\n' || line[l - 1] == '\r')) line[--l] = 0;
+            if (!l) continue;
+            P("[GSC]   file: %s", line);
+            struct stat st;
+            if (stat(line, &st) == 0 && S_ISREG(st.st_mode) && st.st_size <= 1024 * 1024) {
+                scan_blob("GSCF", line, 0, 6, 70, 130);
             }
         }
         fclose(f);
-        return;
     }
-    P("[PKG] no status file");
 }
 
 int main(void)
@@ -227,34 +215,26 @@ int main(void)
     g = fopen("/var/mobile/Documents/haptic-scan.log", "w");
     if (!g) g = fopen("/tmp/haptic-scan.log", "w");
     if (!g) return 1;
-    P("=== HapticDiagScan v1.0.3 start uid=%d", getuid());
+    P("=== HapticDiagScan v1.0.4 start uid=%d", getuid());
 
-    P("[STEP] key plists raw");
+    P("[STEP] sounds plist");
     hexdump("/var/mobile/Library/Preferences/com.apple.preferences.sounds.plist", 400);
-    hexdump("/var/mobile/Library/Preferences/com.apple.preferences-sounds.plist", 400);
 
-    P("[STEP] mobilegestalt");
-    scan_blob("MG", "/var/containers/Shared/SystemGroup/systemgroup.com.apple.MobileGestalt.plist", 0, 20, 60, 120);
-    scan_blob("MG", "/var/mobile/Library/Preferences/com.apple.MobileGestalt.plist", 0, 10, 60, 120);
+    P("[STEP] find mobilegestalt cache");
+    list_dir("/var/containers/Shared/SystemGroup", 0);
+    list_dir("/var/mobile/Library/Preferences", 1);
+    check_path("/var/containers/Shared/SystemGroup/systemgroup.com.apple.MobileGestalt.plist");
+    check_path("/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.MobileGestalt.plist");
+    scan_blob("MG", "/var/containers/Shared/SystemGroup/systemgroup.com.apple.MobileGestalt.plist", 0, 25, 70, 140);
 
-    P("[STEP] system components");
-    list_dir("/usr/libexec", 1);
-    list_dir("/System/Library/LaunchDaemons", 1);
-    check_path("/usr/libexec/hapticd");
-    check_path("/System/Library/LaunchDaemons/com.apple.hapticd.plist");
-    check_path("/System/Library/PrivateFrameworks/CoreHaptics.framework/CoreHaptics");
+    P("[STEP] haptic frameworks");
+    list_dir("/System/Library/Frameworks", 1);
+    check_path("/System/Library/Frameworks/CoreHaptics.framework/CoreHaptics");
+    check_path("/System/Library/Frameworks/CoreHaptics.framework/Info.plist");
+    list_dir("/System/Library/Audio", 0);
 
-    P("[STEP] prefs scan");
-    scan_dir("/var/mobile/Library/Preferences");
-    scan_dir("/var/mobile/Library/Preferences/ByHost");
-
-    P("[STEP] dirs");
-    list_dir("/var/jb/Library/MobileSubstrate/DynamicLibraries", 0);
-    list_dir("/var/jb/usr/lib/TweakInject", 0);
-    list_dir("/var/jb/Library/LaunchDaemons", 0);
-
-    P("[STEP] packages");
-    dump_packages();
+    P("[STEP] gsc packages payload");
+    dump_gsc();
     P("=== DONE");
     fclose(g);
     return 0;
