@@ -12,6 +12,7 @@
 
 static int g_fd = -1;
 static long g_lines = 0;
+static BOOL g_isSB = NO;
 
 static void logmsg(NSString *fmt, ...)
 {
@@ -160,6 +161,7 @@ static void diag_init(void)
         BOOL isSB = (bid && [bid isEqualToString:@"com.apple.springboard"]);
 
         open_log();
+        g_isSB = isSB;
         logmsg(@"=== LOADED img0=%s name=%@ bid=%@ pid=%d sb=%d",
                img0 ?: "?", pname ?: @"?", bid ?: @"?", getpid(), (int)isSB);
 
@@ -183,7 +185,9 @@ static void diag_init(void)
         logmsg(@"=== ready pid=%d", getpid());
     }
 
+    if (!g_isSB) {
     @autoreleasepool {
+    @try {
         if (@available(iOS 13.0, *)) {
             id caps = [CHHapticEngine performSelector:NSSelectorFromString(@"capabilitiesForHardware")];
             if (caps) {
@@ -215,6 +219,13 @@ static void diag_init(void)
         [gen prepare];
         [gen impactOccurred];
         logmsg(@"[TEST] impactOccurred sent");
+    } @catch (NSException *ex) {
+        logmsg(@"[CAP] exception %@", ex);
+    }
+    }
+    } else {
+        logmsg(@"[CAP] skipped in SpringBoard");
     }
 }
+
 
