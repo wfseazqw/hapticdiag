@@ -1,4 +1,4 @@
-name: build-roothide-deb
+name: build-debs
 
 on:
   push:
@@ -19,7 +19,7 @@ jobs:
           brew install make ldid xz dpkg
           echo "PATH=$(brew --prefix)/opt/make/libexec/gnubin:$PATH" >> $GITHUB_ENV
 
-      - name: Install RootHide Theos
+      - name: Install Theos
         run: |
           set -euo pipefail
           git clone --recursive https://github.com/roothide/theos.git "$HOME/theos"
@@ -33,18 +33,30 @@ jobs:
           curl -fL -o /tmp/sdk.tar.xz https://github.com/theos/sdks/releases/latest/download/iPhoneOS16.5.sdk.tar.xz
           tar -xJf /tmp/sdk.tar.xz -C "$THEOS/sdks"
 
-      - name: Build RootHide package
+      - name: Build roothide package
         run: |
+          set -euo pipefail
           make clean || true
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
+          mkdir -p out
+          cp packages/*.deb out/hapticdiag-roothide.deb
+
+      - name: Build rootless package
+        working-directory: rootless
+        run: |
+          set -euo pipefail
+          make clean || true
+          make package FINALPACKAGE=1
+          mkdir -p ../out
+          cp packages/*.deb ../out/hapticdiag-rootless.deb
 
       - name: Show package info
         run: |
-          ls -lh packages/
-          dpkg-deb -I packages/*.deb
+          ls -lh out
+          for f in out/*.deb; do echo "== $f"; dpkg-deb -I "$f"; dpkg-deb -c "$f" | head -30; done
 
-      - name: Upload deb
+      - name: Upload debs
         uses: actions/upload-artifact@v4
         with:
-          name: roothide-deb
-          path: packages/*.deb
+          name: hapticdiag-debs
+          path: out/*.deb
