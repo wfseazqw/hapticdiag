@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
+#import <mach-o/dyld.h>
 #import <dirent.h>
 #import <CoreHaptics/CoreHaptics.h>
 #import <stdio.h>
