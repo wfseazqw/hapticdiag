@@ -1,0 +1,182 @@
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+#import <objc/runtime.h>
+#import <dlfcn.h>
+#import <dirent.h>
+#import <mach-o/dyld.h>
+#import <syslog.h>
+#import <stdarg.h>
+#import <AudioToolbox/AudioToolbox.h>
+#import <stdio.h>
+
+static int g_fd = -1;
+static long g_lines = 0;
+
+static void logmsg(NSString *fmt, ...)
+{
+    if (g_fd < 0) return;
+    if (g_lines > 4000) return;
+    va_list ap;
+    va_start(ap, fmt);
+    NSString *line = [[NSString alloc] initWithFormat:fmt arguments:ap];
+    va_end(ap);
+    if (!line) return;
+    char b[800];
+    snprintf(b, sizeof(b) - 2, "%s", line.UTF8String ?: "?");
+    long n = (long)strlen(b);
+    b[n++] = '\n';
+    write(g_fd, b, (unsigned long)n);
+    g_lines++;
+    syslog(LOG_NOTICE, "[HapticDiag] %s", b);
+}
+
+static void open_log(void)
+{
+    NSArray *paths = @[ @"/var/mobile/Documents/haptic-diag.log",
+                        @"/var/mobile/Library/Logs/haptic-diag.log",
+                        @"/tmp/haptic-diag.log" ];
+    for (NSString *p in paths) {
+        g_fd = open(p.UTF8String, O_WRONLY | O_CREAT | O_APPEND, 0644);
+        if (g_fd >= 0) return;
+    }
+}
+
+static void dump_pref_file(NSString *path)
+{
+    NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:path];
+    if (!dict) {
+        logmsg(@"[PREF] %@ : <cannot read>", path);
+        return;
+    }
+    logmsg(@"[PREF] %@ entries=%lu", path, (unsigned long)dict.count);
+    for (NSString *k in dict.allKeys) {
+        logmsg(@"[PREF]   %@ = %.200@", k, [dict objectForKey:k]);
+    }
+}
+
+static void dump_dirs(void)
+{
+    NSArray *dirs = @[ @"/Library/MobileSubstrate/DynamicLibraries", @"/usr/lib/TweakInject" ];
+    for (NSString *dir in dirs) {
+        DIR *d = opendir(dir.UTF8String);
+        if (!d) {
+            logmsg(@"[DIR] %@ : <not found>", dir);
+            continue;
+        }
+        logmsg(@"[DIR] %@", dir);
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            if (e->d_name[0] == '.') continue;
+            logmsg(@"[DIR]   %s", e->d_name);
+        }
+        closedir(d);
+    }
+}
+
+static void dump_images(void)
+{
+    uint32_t n = _dyld_image_count();
+    logmsg(@"[IMG] total=%u", n);
+    for (uint32_t i = 0; i < n; i++) {
+        const char *p = _dyld_get_image_name(i);
+        logmsg(@"[IMG] %u %s", i, p ? p : "?");
+    }
+}
+
+/* ---- hooks ---- */
+
+static void (*orig_apss)(SystemSoundID) = NULL;
+
+static void my_apss(SystemSoundID sid)
+{
+    logmsg(@"[AUD] AudioServicesPlaySystemSound id=%u", (unsigned)sid);
+    if (orig_apss) orig_apss(sid);
+}
+
+static IMP o_impact, o_impact_int, o_notif, o_sel, o_chstart;
+
+static void m_impact(id self, SEL cmd)
+{
+    logmsg(@"[HAP] impactOccurred");
+    if (o_impact) ((void (*)(id, SEL))o_impact)(self, cmd);
+}
+
+static void m_impact_int(id self, SEL cmd, double v)
+{
+    logmsg(@"[HAP] impactOccurredWithIntensity %.2f", v);
+    if (o_impact_int) ((void (*)(id, SEL, double))o_impact_int)(self, cmd, v);
+}
+
+static void m_notif(id self, SEL cmd, NSInteger t)
+{
+    logmsg(@"[HAP] notificationOccurred type=%ld", (long)t);
+    if (o_notif) ((void (*)(id, SEL, NSInteger))o_notif)(self, cmd, t);
+}
+
+static void m_sel(id self, SEL cmd)
+{
+    logmsg(@"[HAP] selectionChanged");
+    if (o_sel) ((void (*)(id, SEL))o_sel)(self, cmd);
+}
+
+static BOOL m_chstart(id self, SEL cmd, NSError **err)
+{
+    BOOL ok = NO;
+    if (o_chstart) ok = ((BOOL (*)(id, SEL, NSError **))o_chstart)(self, cmd, err);
+    logmsg(@"[CHH] CHHapticEngine start ok=%d", (int)ok);
+    if (err && *err) logmsg(@"[CHH]   error: %.200@", *err);
+    return ok;
+}
+
+static void swz(NSString *clsname, NSString *selname, IMP newimp, IMP *origp)
+{
+    Class c = objc_getClass(clsname.UTF8String);
+    if (!c) { logmsg(@"[HOOK] no class %@", clsname); return; }
+    Method m = class_getInstanceMethod(c, NSSelectorFromString(selname));
+    if (!m) { logmsg(@"[HOOK] no method %@ %@", clsname, selname); return; }
+    *origp = method_getImplementation(m);
+    method_setImplementation(m, newimp);
+    logmsg(@"[HOOK] %@ %@ installed", clsname, selname);
+}
+
+static void install_cfunc(const char *sym, void *replacement, void **origp)
+{
+    void *hookfn = dlsym(RTLD_DEFAULT, "MSHookFunction");
+    void *target = dlsym(RTLD_DEFAULT, sym);
+    if (!hookfn || !target) {
+        logmsg(@"[HOOK] skip cfunc %s", sym);
+        return;
+    }
+    ((void (*)(void *, void *, void **))hookfn)(target, replacement, origp);
+    logmsg(@"[HOOK] cfunc %s installed", sym);
+}
+
+__attribute__((constructor))
+static void diag_init(void)
+{
+    @autoreleasepool {
+        const char *img0 = _dyld_get_image_name(0);
+        BOOL isSB = (img0 && strstr(img0, "SpringBoard")) ? YES : NO;
+
+        open_log();
+        logmsg(@"=== LOADED proc=%s pid=%d sb=%d", img0 ?: "?", getpid(), (int)isSB);
+
+        if (isSB) {
+            logmsg(@"[STATE] lowPowerMode=%d", (int)[NSProcessInfo processInfo].isLowPowerModeEnabled);
+            dump_images();
+            dump_dirs();
+            dump_pref_file(@"/var/mobile/Library/Preferences/com.apple.Accessibility.plist");
+            dump_pref_file(@"/var/mobile/Library/Preferences/com.apple.springboard.plist");
+            dump_pref_file(@"/var/mobile/Library/Preferences/com.apple.preference.sound.plist");
+        }
+
+        install_cfunc("AudioServicesPlaySystemSound", (void *)my_apss, (void **)&orig_apss);
+        swz(@"UIImpactFeedbackGenerator", @"impactOccurred", (IMP)m_impact, &o_impact);
+        swz(@"UIImpactFeedbackGenerator", @"impactOccurredWithIntensity:", (IMP)m_impact_int, &o_impact_int);
+        swz(@"UINotificationFeedbackGenerator", @"notificationOccurred:", (IMP)m_notif, &o_notif);
+        swz(@"UISelectionFeedbackGenerator", @"selectionChanged", (IMP)m_sel, &o_sel);
+        swz(@"CHHapticEngine", @"startAndReturnError:", (IMP)m_chstart, &o_chstart);
+
+        logmsg(@"=== ready pid=%d", getpid());
+    }
+}
