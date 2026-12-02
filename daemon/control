@@ -1,8 +1,8 @@
 Package: com.fange.hapticdiagscan
 Name: HapticDiagScan
-Version: 1.0.2
+Version: 1.0.3
 Architecture: iphoneos-arm64
-Description: one-shot scan of vibration prefs and installed packages (pure C, runs at install time)
+Description: reads real haptic pref values, MobileGestalt haptics entries and system haptic components
 Maintainer: fange
 Author: fange
 Section: Tweaks
