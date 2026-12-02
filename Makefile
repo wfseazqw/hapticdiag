@@ -7,7 +7,8 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = HapticDiag
 HapticDiag_FILES = HapticDiag.x
-HapticDiag_FRAMEWORKS = UIKit Foundation
+HapticDiag_FRAMEWORKS = UIKit Foundation CoreHaptics AudioToolbox
 HapticDiag_INSTALL_PATH = /usr/lib/TweakInject
 
 include $(THEOS_MAKE_PATH)/tweak.mk
+
