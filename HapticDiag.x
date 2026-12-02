@@ -185,10 +185,14 @@ static void diag_init(void)
 
     @autoreleasepool {
         if (@available(iOS 13.0, *)) {
-            CHHapticEngineCapabilities *caps = [CHHapticEngine capabilitiesForHardware];
-            logmsg(@"[CAP] supportsHaptics=%d supportsAudio=%d playsHapticsOnly=%d supportsAdvancedDynamics=%d",
-                   (int)caps.supportsHaptics, (int)caps.supportsAudio,
-                   (int)caps.playsHapticsOnly, (int)caps.supportsAdvancedDynamics);
+            id caps = [CHHapticEngine performSelector:NSSelectorFromString(@"capabilitiesForHardware")];
+            if (caps) {
+                logmsg(@"[CAP] supportsHaptics=%@ supportsAudio=%@ playsHapticsOnly=%@ supportsAdvancedDynamics=%@",
+                       [caps valueForKey:@"supportsHaptics"], [caps valueForKey:@"supportsAudio"],
+                       [caps valueForKey:@"playsHapticsOnly"], [caps valueForKey:@"supportsAdvancedDynamics"]);
+            } else {
+                logmsg(@"[CAP] capabilitiesForHardware nil");
+            }
 
             NSError *e1 = nil;
             CHHapticEngine *eng = [[CHHapticEngine alloc] initAndReturnError:&e1];
@@ -213,3 +217,4 @@ static void diag_init(void)
         logmsg(@"[TEST] impactOccurred sent");
     }
 }
+
