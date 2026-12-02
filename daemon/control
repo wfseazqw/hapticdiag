@@ -1,0 +1,9 @@
+Package: com.fange.hapticdiagscan
+Name: HapticDiagScan
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: one-shot launchd scan of vibration prefs and installed packages
+Maintainer: fange
+Author: fange
+Section: Tweaks
+Depends: firmware (>= 15.0)
