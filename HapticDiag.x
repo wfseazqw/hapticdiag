@@ -7,6 +7,7 @@
 #import <syslog.h>
 #import <stdarg.h>
 #import <AudioToolbox/AudioToolbox.h>
+#import <CoreHaptics/CoreHaptics.h>
 #import <stdio.h>
 
 static int g_fd = -1;
@@ -83,8 +84,6 @@ static void dump_images(void)
     }
 }
 
-/* ---- hooks ---- */
-
 static void (*orig_apss)(SystemSoundID) = NULL;
 
 static void my_apss(SystemSoundID sid)
@@ -155,11 +154,14 @@ __attribute__((constructor))
 static void diag_init(void)
 {
     @autoreleasepool {
+        NSString *pname = [NSProcessInfo processInfo].processName;
+        NSString *bid = [[NSBundle mainBundle] bundleIdentifier];
         const char *img0 = _dyld_get_image_name(0);
-        BOOL isSB = (img0 && strstr(img0, "SpringBoard")) ? YES : NO;
+        BOOL isSB = (bid && [bid isEqualToString:@"com.apple.springboard"]);
 
         open_log();
-        logmsg(@"=== LOADED proc=%s pid=%d sb=%d", img0 ?: "?", getpid(), (int)isSB);
+        logmsg(@"=== LOADED img0=%s name=%@ bid=%@ pid=%d sb=%d",
+               img0 ?: "?", pname ?: @"?", bid ?: @"?", getpid(), (int)isSB);
 
         if (isSB) {
             logmsg(@"[STATE] lowPowerMode=%d", (int)[NSProcessInfo processInfo].isLowPowerModeEnabled);
@@ -168,6 +170,7 @@ static void diag_init(void)
             dump_pref_file(@"/var/mobile/Library/Preferences/com.apple.Accessibility.plist");
             dump_pref_file(@"/var/mobile/Library/Preferences/com.apple.springboard.plist");
             dump_pref_file(@"/var/mobile/Library/Preferences/com.apple.preference.sound.plist");
+            dump_pref_file(@"/var/mobile/Library/Preferences/com.apple.UIKit.plist");
         }
 
         install_cfunc("AudioServicesPlaySystemSound", (void *)my_apss, (void **)&orig_apss);
@@ -178,5 +181,35 @@ static void diag_init(void)
         swz(@"CHHapticEngine", @"startAndReturnError:", (IMP)m_chstart, &o_chstart);
 
         logmsg(@"=== ready pid=%d", getpid());
+    }
+
+    @autoreleasepool {
+        if (@available(iOS 13.0, *)) {
+            CHHapticEngineCapabilities *caps = [CHHapticEngine capabilitiesForHardware];
+            logmsg(@"[CAP] supportsHaptics=%d supportsAudio=%d playsHapticsOnly=%d supportsAdvancedDynamics=%d",
+                   (int)caps.supportsHaptics, (int)caps.supportsAudio,
+                   (int)caps.playsHapticsOnly, (int)caps.supportsAdvancedDynamics);
+
+            NSError *e1 = nil;
+            CHHapticEngine *eng = [[CHHapticEngine alloc] initAndReturnError:&e1];
+            logmsg(@"[CAP] engineCreate ok=%d err=%.300@", (int)(eng != nil), e1);
+
+            if (eng) {
+                NSError *e2 = nil;
+                BOOL ok = [eng startAndReturnError:&e2];
+                logmsg(@"[CAP] engineStart ok=%d err=%.300@", (int)ok, e2);
+                [eng stopWithCompletionHandler:nil];
+            }
+        } else {
+            logmsg(@"[CAP] CoreHaptics 不可用");
+        }
+
+        logmsg(@"[TEST] send system vibrate 4095");
+        AudioServicesPlaySystemSound(4095);
+
+        UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+        [gen prepare];
+        [gen impactOccurred];
+        logmsg(@"[TEST] impactOccurred sent");
     }
 }
