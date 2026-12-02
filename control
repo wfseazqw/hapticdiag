@@ -1,8 +1,8 @@
 Package: com.fange.hapticdiag
 Name: HapticDiag
-Version: 1.0.10
+Version: 1.0.11
 Architecture: iphoneos-arm64e
-Description: readonly diag: prefs, tweak dir, haptic caps
+Description: readonly haptic caps + event logger, springboard only
 Maintainer: fange
 Author: fange
 Section: Tweaks
