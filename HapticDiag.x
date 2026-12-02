@@ -93,13 +93,24 @@ static void cap_readonly(NSString *tag)
 {
     @try {
         if (@available(iOS 13.0, *)) {
-            id caps = [CHHapticEngine performSelector:NSSelectorFromString(@"capabilitiesForHardware")];
-            if (caps) {
-                logmsg(@"[CAP] %@ supportsHaptics=%@ supportsAudio=%@ playsHapticsOnly=%@ supportsAdvancedDynamics=%@",
-                       tag, [caps valueForKey:@"supportsHaptics"], [caps valueForKey:@"supportsAudio"],
-                       [caps valueForKey:@"playsHapticsOnly"], [caps valueForKey:@"supportsAdvancedDynamics"]);
-            } else {
+            SEL cs = NSSelectorFromString(@"capabilitiesForHardware");
+            id caps = nil;
+            if ([CHHapticEngine respondsToSelector:cs]) {
+                caps = [CHHapticEngine performSelector:cs];
+            }
+            if (!caps) {
                 logmsg(@"[CAP] %@ capabilitiesForHardware nil", tag);
+                return;
+            }
+            logmsg(@"[CAP] %@ class=%s", tag, object_getClassName(caps));
+            NSArray *keys = @[ @"supportsHaptics", @"supportsAudioPlayback", @"supportsAudio",
+                               @"supportsAdvancedDynamics", @"playsHapticsOnly" ];
+            for (NSString *k in keys) {
+                @try {
+                    logmsg(@"[CAP] %@ %@=%@", tag, k, [caps valueForKey:k]);
+                } @catch (NSException *ex) {
+                    logmsg(@"[CAP] %@ %@ <无此属性>", tag, k);
+                }
             }
         } else {
             logmsg(@"[CAP] %@ CoreHaptics 不可用", tag);
@@ -186,7 +197,7 @@ static void diag_init(void)
 
         open_log();
         g_isSB = isSB;
-        logmsg(@"=== LOADED v1.0.10 img0=%s name=%@ bid=%@ pid=%d sb=%d",
+        logmsg(@"=== LOADED v1.0.11 img0=%s name=%@ bid=%@ pid=%d sb=%d",
                img0 ?: "?", pname ?: @"?", bid ?: @"?", getpid(), (int)isSB);
 
         if (isSB) {
@@ -214,5 +225,5 @@ static void diag_init(void)
         logmsg(@"=== ready pid=%d", getpid());
     }
 
-    logmsg(@"[CAP] v1.0.10 只做只读查询：不创建引擎、不启动引擎、不发 4095、不注入任何 App");
+    logmsg(@"[CAP] 只读模式：不创建引擎、不启动引擎、不发 4095、只在 SpringBoard 查询硬件能力");
 }
